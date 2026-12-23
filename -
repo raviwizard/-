@@ -12,8 +12,8 @@ local SWEEP_RANGE = 3200       -- alcance da busca de codigos/papeis no mapa
 local SWEEP_STEP = 260         -- passo entre os pontos do Procurar
 local COLLECT_DIST = 28        -- distancia maxima pra tentar acionar o prompt/botao
 
-local TAP_X = 589              -- coordenada X do botao PEGAR na tela
-local TAP_Y = 241              -- coordenada Y do botao PEGAR na tela
+local TAP_X = 602              -- coordenada X do botao PEGAR na tela
+local TAP_Y = 240              -- coordenada Y do botao PEGAR na tela
 local FLY_TAP_INTERVAL = 0.45  -- intervalo de clique enquanto voa ate o papel
 
 local BUNKER_POS = Vector3.new(-74, -29, 120)
