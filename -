@@ -10,7 +10,7 @@ local MIN_DIGITS = 1           -- dígitos de código que o servidor precisa ter
 local WAIT_SECONDS = 12        -- tempo olhando cada servidor antes de pular
 local SWEEP_RANGE = 1400       -- até onde o Procurar pede pro servidor carregar o mapa
 local SWEEP_STEP = 180         -- distância entre os pontos do Procurar
-local COLLECT_DIST = 9         -- distância máxima pra tentar acionar o prompt do papel
+local COLLECT_DIST = 14        -- distância máxima pra tentar acionar o prompt do papel
 
 local BUNKER_POS = Vector3.new(-74, -29, 120)
 local BUNKER_KEY = "bunker_fixed"
@@ -21,6 +21,8 @@ local Players = cr(game:GetService("Players"))
 local RunService = cr(game:GetService("RunService"))
 local Http = cr(game:GetService("HttpService"))
 local Teleport = cr(game:GetService("TeleportService"))
+local VIM = nil
+pcall(function() VIM = game:GetService("VirtualInputManager") end)
 local player = Players.LocalPlayer
 
 for _, name in ipairs({ "MegaAC", "N3xoClean" }) do
@@ -44,7 +46,7 @@ local state = {
 	autoText = "",
 }
 local papers = {}
-local triedPapers = {}
+local paperCooldown = {}
 local connections = {}
 
 -- ===== INTERFACE =====
@@ -378,7 +380,7 @@ local function clearPapers(includeFixed)
 			removePaper(key)
 		end
 	end
-	triedPapers = {}
+	paperCooldown = {}
 	if not includeFixed then
 		ensureBunkerMarker()
 	end
@@ -610,24 +612,26 @@ local function resetPapers()
 	statusLabel.Text = "Papéis resetados. Lendo..."
 end
 
--- ===== COLETA AUTOMÁTICA (VOO 45 + NOCLIP) =====
-local function findPromptNear(pos)
-	local best, bestDist = nil, COLLECT_DIST + 6
+-- ===== COLETA AUTOMÁTICA (VOO 45 + NOCLIP + PEGADA) =====
+local function findPromptsNear(pos)
+	local list = {}
 	for _, obj in ipairs(workspace:GetDescendants()) do
 		if obj:IsA("ProximityPrompt") and obj.Enabled then
-			if containsAny(obj.ActionText .. " " .. obj.ObjectText, TAKE_WORDS) then
-				local p = basePartOf(obj)
-				if p then
-					local d = (p.Position - pos).Magnitude
-					if d < bestDist then
-						bestDist = d
-						best = obj
-					end
+			local p = basePartOf(obj)
+			if p then
+				local d = (p.Position - pos).Magnitude
+				if d <= COLLECT_DIST then
+					local isTake = containsAny(obj.ActionText .. " " .. obj.ObjectText, TAKE_WORDS)
+					table.insert(list, { prompt = obj, dist = d, score = isTake and 0 or 1 })
 				end
 			end
 		end
 	end
-	return best
+	table.sort(list, function(a, b)
+		if a.score ~= b.score then return a.score < b.score end
+		return a.dist < b.dist
+	end)
+	return list
 end
 
 local function setFlyState(humanoid, root, active)
@@ -642,7 +646,7 @@ local function setFlyState(humanoid, root, active)
 end
 
 local function flyToPos(humanoid, root, targetPos)
-	local goal = targetPos + Vector3.new(0, 3.2, 0)
+	local goal = targetPos + Vector3.new(0, 1.5, 0)
 	local speed = math.min(COLLECT_FLY_SPEED, MAX_SPEED)
 	local startTime = os.clock()
 	local lastPos = root.Position
@@ -661,8 +665,8 @@ local function flyToPos(humanoid, root, targetPos)
 	while state.collect and root.Parent and humanoid.Health > 0 do
 		local delta = goal - root.Position
 		local dist = delta.Magnitude
-		if dist <= 4.5 then break end
-		if os.clock() - startTime > 20 then break end
+		if dist <= 3.2 then break end
+		if os.clock() - startTime > 22 then break end
 
 		local dt = RunService.Heartbeat:Wait()
 		if not state.collect then break end
@@ -675,9 +679,9 @@ local function flyToPos(humanoid, root, targetPos)
 		local nextPos = root.Position + delta.Unit * step
 
 		local actualDelta = (root.Position - lastPos).Magnitude
-		if actualDelta < 0.05 and dist > 12 then
+		if actualDelta < 0.05 and dist > 10 then
 			stuckCount = stuckCount + 1
-			if stuckCount >= 25 then break end
+			if stuckCount >= 40 then break end
 		else
 			stuckCount = 0
 		end
@@ -696,14 +700,44 @@ local function flyToPos(humanoid, root, targetPos)
 		end
 	end
 
-	return (root.Position - goal).Magnitude <= 10
+	return (root.Position - goal).Magnitude <= 8
+end
+
+local function triggerPrompt(prompt)
+	local fired = false
+	pcall(function()
+		if fireproximityprompt then
+			fireproximityprompt(prompt)
+			fired = true
+		end
+	end)
+	if not fired then
+		pcall(function()
+			prompt:InputHoldBegin()
+			task.wait(math.max(0.12, math.min(prompt.HoldDuration, 1.2)))
+			prompt:InputHoldEnd()
+			fired = true
+		end)
+	end
+	if VIM and prompt.KeypadCode == nil then
+		pcall(function()
+			local key = prompt.KeyboardKeyCode
+			if key and key ~= Enum.KeyCode.Unknown then
+				VIM:SendKeyEvent(true, key, false, game)
+				task.wait(0.15)
+				VIM:SendKeyEvent(false, key, false, game)
+			end
+		end)
+	end
 end
 
 local function pickNextPaper(codes, myPos)
+	local now = os.clock()
 	local bestKey, bestPaper, bestDist = nil, nil, math.huge
 	for key, paper in pairs(papers) do
-		if not paper.fixed and not triedPapers[key] then
-			if not (paper.digit and codes.have[paper.digit]) then
+		if not paper.fixed then
+			local cd = paperCooldown[key] or 0
+			if now >= cd and not (paper.digit and codes.have[paper.digit]) then
 				local d = myPos and (paper.pos - myPos).Magnitude or 0
 				if d < bestDist then
 					bestDist = d
@@ -826,7 +860,7 @@ end))
 
 table.insert(connections, collectBtn.MouseButton1Click:Connect(function()
 	if not state.collect then
-		triedPapers = {}
+		paperCooldown = {}
 		needRescan = true
 		setCollect(true)
 		state.collectText = "voando"
@@ -906,27 +940,31 @@ task.spawn(function()
 				else
 					local key, paper = pickNextPaper(codes, root.Position)
 					if not paper then
-						setCollect(false)
-						state.collectText = "sem papéis"
+						needRescan = true
+						state.collectText = "aguardando"
+						task.wait(1.2)
 					else
+						local beforeCount = codes.count
 						state.collectText = paper.digit and ("voo p/ " .. paper.digit) or "voo p/ papel"
 						flyToPos(humanoid, root, paper.pos)
-						if not state.collect then break end
 
-						local prompt = findPromptNear(paper.pos)
-						if prompt then
-							pcall(function()
-								if fireproximityprompt then
-									fireproximityprompt(prompt)
-								else
-									prompt:InputHoldBegin()
-									task.wait(math.max(0.05, prompt.HoldDuration))
-									prompt:InputHoldEnd()
-								end
-							end)
+						if state.collect and root.Parent then
+							local prompts = findPromptsNear(paper.pos)
+							for i = 1, math.min(#prompts, 3) do
+								if not state.collect then break end
+								state.collectText = "pegando..."
+								triggerPrompt(prompts[i].prompt)
+								task.wait(0.35)
+								if readCodes().count > beforeCount then break end
+							end
 						end
-						triedPapers[key] = true
-						task.wait(0.6)
+
+						if readCodes().count > beforeCount then
+							paperCooldown[key] = math.huge
+						else
+							paperCooldown[key] = os.clock() + 8
+						end
+						task.wait(0.5)
 					end
 				end
 			end
