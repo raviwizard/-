@@ -1,4 +1,4 @@
--- Script completo pronto para Delta (UI compacta sem borda ~30% opacidade, ESP fixo, voo 40 fixo, Coletar, Procurar, Reset, Hop).
+-- Script completo pronto para Delta (UI compacta sem borda ~30% opacidade, botões em verde-água, ESP fixo, voo 40 fixo, Coletar, Procurar, Reset, Hop).
 
 local SOURCE = [==[
 
@@ -48,18 +48,17 @@ local connections = {}
 local savedCollide = {}
 local noclipActive = false
 
--- ===== INTERFACE (COMPACTA, SEM BORDA, 30% OPACIDADE) =====
-local BG = Color3.fromRGB(16, 17, 22)
-local BTN_BG = Color3.fromRGB(28, 30, 38)
-local TEXT = Color3.fromRGB(244, 245, 250)
-local DIM = Color3.fromRGB(185, 190, 205)
-local GREEN = Color3.fromRGB(46, 158, 108)
-local RED = Color3.fromRGB(168, 56, 72)
-local ACCENT = Color3.fromRGB(138, 92, 246)
-local PAPER_NEW = Color3.fromRGB(120, 235, 165)
-local PAPER_TAKEN = Color3.fromRGB(145, 150, 165)
-local PAPER_UNKNOWN = Color3.fromRGB(255, 214, 102)
-local BUNKER_COLOR = Color3.fromRGB(165, 135, 255)
+-- ===== INTERFACE (COMPACTA, SEM BORDA, 30% OPACIDADE, VERDE-AGUA) =====
+local BG = Color3.fromRGB(12, 22, 22)
+local TEAL_DARK = Color3.fromRGB(18, 68, 66)
+local TEAL_MID = Color3.fromRGB(28, 128, 118)
+local TEAL_BRIGHT = Color3.fromRGB(48, 196, 176)
+local TEXT = Color3.fromRGB(238, 252, 250)
+local DIM = Color3.fromRGB(165, 212, 206)
+local PAPER_NEW = Color3.fromRGB(110, 245, 215)
+local PAPER_TAKEN = Color3.fromRGB(128, 168, 164)
+local PAPER_UNKNOWN = Color3.fromRGB(205, 248, 165)
+local BUNKER_COLOR = Color3.fromRGB(125, 235, 245)
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "Gui"
@@ -95,8 +94,8 @@ round(panel, 12)
 local minimizeBtn = Instance.new("TextButton")
 minimizeBtn.Position = UDim2.new(1, -28, 0, 6)
 minimizeBtn.Size = UDim2.new(0, 20, 0, 18)
-minimizeBtn.BackgroundColor3 = BTN_BG
-minimizeBtn.BackgroundTransparency = 0.45
+minimizeBtn.BackgroundColor3 = TEAL_DARK
+minimizeBtn.BackgroundTransparency = 0.35
 minimizeBtn.BorderSizePixel = 0
 minimizeBtn.TextColor3 = TEXT
 minimizeBtn.Font = Enum.Font.GothamBold
@@ -122,7 +121,7 @@ local function makeBtn(parent, text, bg, x, y, w, h)
 	b.Position = UDim2.new(0, x, 0, y)
 	b.Size = UDim2.new(0, w, 0, h)
 	b.BackgroundColor3 = bg
-	b.BackgroundTransparency = 0.32
+	b.BackgroundTransparency = 0.26
 	b.BorderSizePixel = 0
 	b.TextColor3 = TEXT
 	b.Font = Enum.Font.GothamSemibold
@@ -157,13 +156,13 @@ local orderLabel = makeText(body, 0, 17, W, 14, 10, Enum.Font.GothamMedium, DIM)
 
 -- Linha 1: Coletar (principal) + Procurar
 local collectW = math.floor((W - gap) * 0.56)
-local collectBtn = makeBtn(body, "Coletar", RED, 0, 36, collectW, 28)
-local sweepBtn = makeBtn(body, "Procurar", GREEN, collectW + gap, 36, W - collectW - gap, 28)
+local collectBtn = makeBtn(body, "Coletar", TEAL_DARK, 0, 36, collectW, 28)
+local sweepBtn = makeBtn(body, "Procurar", TEAL_MID, collectW + gap, 36, W - collectW - gap, 28)
 
 -- Linha 2: Reset + Hop
 local halfW = math.floor((W - gap) / 2)
-local resetBtn = makeBtn(body, "Reset", BTN_BG, 0, 70, halfW, 26)
-local hopBtn = makeBtn(body, "Hop", ACCENT, halfW + gap, 70, W - halfW - gap, 26)
+local resetBtn = makeBtn(body, "Reset", TEAL_DARK, 0, 70, halfW, 26)
+local hopBtn = makeBtn(body, "Hop", TEAL_MID, halfW + gap, 70, W - halfW - gap, 26)
 
 -- Rodape: Status compacto
 local statusLabel = makeText(body, 0, 103, W, 24, 9, Enum.Font.GothamMedium, DIM)
@@ -178,7 +177,7 @@ table.insert(connections, minimizeBtn.MouseButton1Click:Connect(function()
 end))
 
 local function setStateBtn(btn, active)
-	btn.BackgroundColor3 = active and GREEN or RED
+	btn.BackgroundColor3 = active and TEAL_BRIGHT or TEAL_DARK
 end
 
 -- ===== ACHAR OS PAPEIS =====
