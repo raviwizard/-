@@ -3,13 +3,14 @@
 local SOURCE = [==[
 
 -- ===== AJUSTES (pode mudar) =====
-local MIN_SPEED = 15        -- velocidade mínima do botão
-local MAX_SPEED = 45        -- limite da velocidade
-local MIN_DIGITS = 1        -- dígitos de código que o servidor precisa ter pra você ficar
-local WAIT_SECONDS = 12     -- tempo olhando cada servidor antes de pular
-local SWEEP_RANGE = 1400    -- até onde o Procurar pede pro servidor carregar o mapa
-local SWEEP_STEP = 180      -- distância entre os pontos do Procurar
-local COLLECT_DIST = 9      -- distância máxima pra tentar acionar o prompt do papel
+local MIN_SPEED = 15           -- velocidade mínima do botão Correr
+local MAX_SPEED = 45           -- limite da velocidade
+local COLLECT_FLY_SPEED = 45   -- velocidade do voo na coleta (ajuste se o anticheat puxar)
+local MIN_DIGITS = 1           -- dígitos de código que o servidor precisa ter pra você ficar
+local WAIT_SECONDS = 12        -- tempo olhando cada servidor antes de pular
+local SWEEP_RANGE = 1400       -- até onde o Procurar pede pro servidor carregar o mapa
+local SWEEP_STEP = 180         -- distância entre os pontos do Procurar
+local COLLECT_DIST = 9         -- distância máxima pra tentar acionar o prompt do papel
 
 local BUNKER_POS = Vector3.new(-74, -29, 120)
 local BUNKER_KEY = "bunker_fixed"
@@ -20,7 +21,6 @@ local Players = cr(game:GetService("Players"))
 local RunService = cr(game:GetService("RunService"))
 local Http = cr(game:GetService("HttpService"))
 local Teleport = cr(game:GetService("TeleportService"))
-local PathfindingService = cr(game:GetService("PathfindingService"))
 local player = Players.LocalPlayer
 
 for _, name in ipairs({ "MegaAC", "N3xoClean" }) do
@@ -610,7 +610,7 @@ local function resetPapers()
 	statusLabel.Text = "Papéis resetados. Lendo..."
 end
 
--- ===== COLETA AUTOMÁTICA =====
+-- ===== COLETA AUTOMÁTICA (VOO 45) =====
 local function findPromptNear(pos)
 	local best, bestDist = nil, COLLECT_DIST + 6
 	for _, obj in ipairs(workspace:GetDescendants()) do
@@ -630,34 +630,52 @@ local function findPromptNear(pos)
 	return best
 end
 
-local function moveToPos(humanoid, root, targetPos)
-	local path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true })
-	local ok = pcall(function() path:ComputeAsync(root.Position, targetPos) end)
-	if ok and path.Status == Enum.PathStatus.Success then
-		local waypoints = path:GetWaypoints()
-		for i = 2, #waypoints do
-			if not state.collect then return false end
-			local wp = waypoints[i]
-			if wp.Action == Enum.PathWaypointAction.Jump then
-				humanoid.Jump = true
-			end
-			humanoid:MoveTo(wp.Position)
-			local t0 = os.clock()
-			while (Vector3.new(root.Position.X, 0, root.Position.Z) - Vector3.new(wp.Position.X, 0, wp.Position.Z)).Magnitude > 3.5 do
-				if not state.collect or os.clock() - t0 > 5 then break end
-				task.wait(0.1)
-			end
+local function setFlyState(humanoid, root, active)
+	pcall(function()
+		humanoid.PlatformStand = active
+		if active then
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
 		end
-		return true
-	end
+	end)
+end
 
-	humanoid:MoveTo(targetPos)
-	local t0 = os.clock()
-	while (root.Position - targetPos).Magnitude > 5 do
-		if not state.collect or os.clock() - t0 > 6 then break end
-		task.wait(0.15)
+local function flyToPos(humanoid, root, targetPos)
+	local goal = targetPos + Vector3.new(0, 2.5, 0)
+	local speed = math.min(COLLECT_FLY_SPEED, MAX_SPEED)
+	local startTime = os.clock()
+	local lastPos = root.Position
+	local rubberbands = 0
+
+	setFlyState(humanoid, root, true)
+	while state.collect and root.Parent and humanoid.Health > 0 do
+		local delta = goal - root.Position
+		local dist = delta.Magnitude
+		if dist <= 4 then
+			break
+		end
+		if os.clock() - startTime > 18 then
+			break
+		end
+
+		local dt = RunService.Heartbeat:Wait()
+		if not state.collect then break end
+
+		-- detecta puxão forte do anticheat (rubberband)
+		local moved = (root.Position - lastPos).Magnitude
+		if moved > speed * dt * 2.4 and dist > 20 then
+			rubberbands = rubberbands + 1
+			if rubberbands >= 3 then break end
+		end
+
+		local step = math.min(dist, speed * dt)
+		local nextPos = root.Position + delta.Unit * step
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.CFrame = CFrame.lookAt(nextPos, Vector3.new(goal.X, nextPos.Y, goal.Z))
+		lastPos = nextPos
 	end
-	return (root.Position - targetPos).Magnitude <= 8
+	setFlyState(humanoid, root, false)
+	return (root.Position - goal).Magnitude <= 9
 end
 
 local function pickNextPaper(codes, myPos)
@@ -754,6 +772,10 @@ local function setCollect(on)
 	setStateBtn(collectBtn, on)
 	if not on then
 		state.collectText = "parado"
+		local char = player.Character
+		local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		if humanoid and root then setFlyState(humanoid, root, false) end
 	end
 end
 
@@ -786,7 +808,7 @@ table.insert(connections, collectBtn.MouseButton1Click:Connect(function()
 		triedPapers = {}
 		needRescan = true
 		setCollect(true)
-		state.collectText = "buscando"
+		state.collectText = "voando"
 	else
 		setCollect(false)
 	end
@@ -823,7 +845,7 @@ end))
 
 -- ===== CORRER =====
 table.insert(connections, RunService.Heartbeat:Connect(function(dt)
-	if not state.run then return end
+	if not state.run or state.collect then return end
 	local char = player.Character
 	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
 	local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -866,8 +888,8 @@ task.spawn(function()
 						setCollect(false)
 						state.collectText = "sem papéis"
 					else
-						state.collectText = paper.digit and ("indo p/ " .. paper.digit) or "indo p/ papel"
-						moveToPos(humanoid, root, paper.pos)
+						state.collectText = paper.digit and ("voo p/ " .. paper.digit) or "voo p/ papel"
+						flyToPos(humanoid, root, paper.pos)
 						if not state.collect then break end
 
 						local prompt = findPromptNear(paper.pos)
