@@ -1,4 +1,4 @@
--- O script grava uma cópia de si mesmo no arquivo "n3xo.lua" para auto-executar no teleport.
+-- Script completo pronto para Delta (UI fixa, Bunker -74,-29,120, Reset, Hop 1x, Auto Hop, Coletar com voo/noclip).
 
 local SOURCE = [==[
 
@@ -610,7 +610,7 @@ local function resetPapers()
 	statusLabel.Text = "Papéis resetados. Lendo..."
 end
 
--- ===== COLETA AUTOMÁTICA (VOO 45) =====
+-- ===== COLETA AUTOMÁTICA (VOO 45 + NOCLIP) =====
 local function findPromptNear(pos)
 	local best, bestDist = nil, COLLECT_DIST + 6
 	for _, obj in ipairs(workspace:GetDescendants()) do
@@ -633,6 +633,7 @@ end
 local function setFlyState(humanoid, root, active)
 	pcall(function()
 		humanoid.PlatformStand = active
+		humanoid:ChangeState(active and Enum.HumanoidStateType.Physics or Enum.HumanoidStateType.GettingUp)
 		if active then
 			root.AssemblyLinearVelocity = Vector3.zero
 			root.AssemblyAngularVelocity = Vector3.zero
@@ -641,41 +642,61 @@ local function setFlyState(humanoid, root, active)
 end
 
 local function flyToPos(humanoid, root, targetPos)
-	local goal = targetPos + Vector3.new(0, 2.5, 0)
+	local goal = targetPos + Vector3.new(0, 3.2, 0)
 	local speed = math.min(COLLECT_FLY_SPEED, MAX_SPEED)
 	local startTime = os.clock()
 	local lastPos = root.Position
-	local rubberbands = 0
+	local stuckCount = 0
+
+	local savedCollide = {}
+	for _, part in ipairs(humanoid.Parent:GetDescendants()) do
+		if part:IsA("BasePart") then
+			savedCollide[part] = part.CanCollide
+			part.CanCollide = false
+		end
+	end
 
 	setFlyState(humanoid, root, true)
+
 	while state.collect and root.Parent and humanoid.Health > 0 do
 		local delta = goal - root.Position
 		local dist = delta.Magnitude
-		if dist <= 4 then
-			break
-		end
-		if os.clock() - startTime > 18 then
-			break
-		end
+		if dist <= 4.5 then break end
+		if os.clock() - startTime > 20 then break end
 
 		local dt = RunService.Heartbeat:Wait()
 		if not state.collect then break end
 
-		-- detecta puxão forte do anticheat (rubberband)
-		local moved = (root.Position - lastPos).Magnitude
-		if moved > speed * dt * 2.4 and dist > 20 then
-			rubberbands = rubberbands + 1
-			if rubberbands >= 3 then break end
+		if humanoid:GetState() ~= Enum.HumanoidStateType.Physics then
+			pcall(function() humanoid:ChangeState(Enum.HumanoidStateType.Physics) end)
 		end
 
 		local step = math.min(dist, speed * dt)
 		local nextPos = root.Position + delta.Unit * step
+
+		local actualDelta = (root.Position - lastPos).Magnitude
+		if actualDelta < 0.05 and dist > 12 then
+			stuckCount = stuckCount + 1
+			if stuckCount >= 25 then break end
+		else
+			stuckCount = 0
+		end
+
 		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
 		root.CFrame = CFrame.lookAt(nextPos, Vector3.new(goal.X, nextPos.Y, goal.Z))
-		lastPos = nextPos
+		lastPos = root.Position
 	end
+
 	setFlyState(humanoid, root, false)
-	return (root.Position - goal).Magnitude <= 9
+
+	for part, was in pairs(savedCollide) do
+		if part and part.Parent then
+			pcall(function() part.CanCollide = was end)
+		end
+	end
+
+	return (root.Position - goal).Magnitude <= 10
 end
 
 local function pickNextPaper(codes, myPos)
