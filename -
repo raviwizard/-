@@ -1,16 +1,16 @@
--- Script completo pronto para Delta (UI fixa, Bunker -74,-29,120, Reset, Hop 1x, Auto Hop, Coletar com voo/noclip).
+-- Script completo pronto para Delta (UI fixa, Bunker -74,-29,120, Reset, Hop 1x, Auto Hop, Coletar 55 + desvio + toggle seguro).
 
 local SOURCE = [==[
 
 -- ===== AJUSTES (pode mudar) =====
 local MIN_SPEED = 15           -- velocidade mínima do botão Correr
-local MAX_SPEED = 45           -- limite da velocidade
-local COLLECT_FLY_SPEED = 45   -- velocidade do voo na coleta (ajuste se o anticheat puxar)
+local MAX_SPEED = 55           -- limite da velocidade
+local COLLECT_FLY_SPEED = 55   -- velocidade do voo na coleta
 local MIN_DIGITS = 1           -- dígitos de código que o servidor precisa ter pra você ficar
 local WAIT_SECONDS = 12        -- tempo olhando cada servidor antes de pular
 local SWEEP_RANGE = 1400       -- até onde o Procurar pede pro servidor carregar o mapa
 local SWEEP_STEP = 180         -- distância entre os pontos do Procurar
-local COLLECT_DIST = 14        -- distância máxima pra tentar acionar o prompt do papel
+local COLLECT_DIST = 15        -- distância máxima pra tentar acionar o prompt do papel
 
 local BUNKER_POS = Vector3.new(-74, -29, 120)
 local BUNKER_KEY = "bunker_fixed"
@@ -34,7 +34,8 @@ local state = {
 	sweep = true,
 	run = false,
 	collect = false,
-	speed = 25,
+	collectToken = 0,
+	speed = 55,
 	auto = false,
 	hopping = false,
 	hopFailed = false,
@@ -48,6 +49,8 @@ local state = {
 local papers = {}
 local paperCooldown = {}
 local connections = {}
+local savedCollide = {}
+local noclipActive = false
 
 -- ===== INTERFACE =====
 local TEXT = Color3.fromRGB(242, 243, 247)
@@ -612,7 +615,45 @@ local function resetPapers()
 	statusLabel.Text = "Papéis resetados. Lendo..."
 end
 
--- ===== COLETA AUTOMÁTICA (VOO 45 + NOCLIP + PEGADA) =====
+-- ===== COLETA AUTOMÁTICA (VOO 55 + DESVIO + TOGGLE SEGURO) =====
+local function setNoclip(active, char)
+	if active then
+		if not char then return end
+		noclipActive = true
+		savedCollide = {}
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") then
+				savedCollide[part] = part.CanCollide
+				part.CanCollide = false
+			end
+		end
+	else
+		noclipActive = false
+		for part, was in pairs(savedCollide) do
+			if part and part.Parent then
+				pcall(function() part.CanCollide = was end)
+			end
+		end
+		savedCollide = {}
+	end
+end
+
+local function setFlyState(humanoid, root, active)
+	pcall(function()
+		if humanoid and humanoid.Parent then
+			humanoid.PlatformStand = active
+			humanoid:ChangeState(active and Enum.HumanoidStateType.Physics or Enum.HumanoidStateType.GettingUp)
+		end
+		if root and root.Parent then
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+		end
+	end)
+	if not active then
+		setNoclip(false)
+	end
+end
+
 local function findPromptsNear(pos)
 	local list = {}
 	for _, obj in ipairs(workspace:GetDescendants()) do
@@ -634,54 +675,52 @@ local function findPromptsNear(pos)
 	return list
 end
 
-local function setFlyState(humanoid, root, active)
-	pcall(function()
-		humanoid.PlatformStand = active
-		humanoid:ChangeState(active and Enum.HumanoidStateType.Physics or Enum.HumanoidStateType.GettingUp)
-		if active then
-			root.AssemblyLinearVelocity = Vector3.zero
-			root.AssemblyAngularVelocity = Vector3.zero
-		end
-	end)
+local function activeCollect(token)
+	return state.collect and state.collectToken == token
 end
 
-local function flyToPos(humanoid, root, targetPos)
+local function flyToPos(humanoid, root, targetPos, token)
 	local goal = targetPos + Vector3.new(0, 1.5, 0)
 	local speed = math.min(COLLECT_FLY_SPEED, MAX_SPEED)
 	local startTime = os.clock()
 	local lastPos = root.Position
 	local stuckCount = 0
+	local detourOffset = Vector3.zero
+	local detourUntil = 0
 
-	local savedCollide = {}
-	for _, part in ipairs(humanoid.Parent:GetDescendants()) do
-		if part:IsA("BasePart") then
-			savedCollide[part] = part.CanCollide
-			part.CanCollide = false
-		end
-	end
-
+	setNoclip(true, humanoid.Parent)
 	setFlyState(humanoid, root, true)
 
-	while state.collect and root.Parent and humanoid.Health > 0 do
-		local delta = goal - root.Position
-		local dist = delta.Magnitude
-		if dist <= 3.2 then break end
-		if os.clock() - startTime > 22 then break end
+	while activeCollect(token) and root.Parent and humanoid.Health > 0 do
+		local now = os.clock()
+		if now > detourUntil then detourOffset = Vector3.zero end
+
+		local effectiveGoal = goal + detourOffset
+		local delta = effectiveGoal - root.Position
+		local dist = (goal - root.Position).Magnitude
+		if dist <= 3.5 then break end
+		if now - startTime > 20 then break end
 
 		local dt = RunService.Heartbeat:Wait()
-		if not state.collect then break end
+		if not activeCollect(token) then break end
 
 		if humanoid:GetState() ~= Enum.HumanoidStateType.Physics then
 			pcall(function() humanoid:ChangeState(Enum.HumanoidStateType.Physics) end)
 		end
 
-		local step = math.min(dist, speed * dt)
-		local nextPos = root.Position + delta.Unit * step
+		local dir = delta.Magnitude > 0.01 and delta.Unit or Vector3.zero
+		local step = math.min(delta.Magnitude, speed * dt)
+		local nextPos = root.Position + dir * step
 
 		local actualDelta = (root.Position - lastPos).Magnitude
-		if actualDelta < 0.05 and dist > 10 then
+		if actualDelta < 0.08 and dist > 8 then
 			stuckCount = stuckCount + 1
-			if stuckCount >= 40 then break end
+			if stuckCount % 8 == 0 then
+				local side = (stuckCount % 16 == 0) and 14 or -14
+				detourOffset = Vector3.new(side, 12, -side * 0.5)
+				detourUntil = now + 1.4
+			end
+			if stuckCount >= 45 then break end
 		else
 			stuckCount = 0
 		end
@@ -693,14 +732,7 @@ local function flyToPos(humanoid, root, targetPos)
 	end
 
 	setFlyState(humanoid, root, false)
-
-	for part, was in pairs(savedCollide) do
-		if part and part.Parent then
-			pcall(function() part.CanCollide = was end)
-		end
-	end
-
-	return (root.Position - goal).Magnitude <= 8
+	return (root.Position - goal).Magnitude <= 9
 end
 
 local function triggerPrompt(prompt)
@@ -823,14 +855,17 @@ local function showAutoButton()
 end
 
 local function setCollect(on)
+	state.collectToken = state.collectToken + 1
 	state.collect = on
 	setStateBtn(collectBtn, on)
+	local char = player.Character
+	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if not on then
 		state.collectText = "parado"
-		local char = player.Character
-		local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-		local root = char and char:FindFirstChild("HumanoidRootPart")
-		if humanoid and root then setFlyState(humanoid, root, false) end
+		setFlyState(humanoid, root, false)
+	else
+		state.collectText = "voando"
 	end
 end
 
@@ -838,7 +873,7 @@ setStateBtn(espBtn, state.esp)
 setStateBtn(sweepBtn, state.sweep)
 setStateBtn(runBtn, state.run)
 setCollect(false)
-setSpeed(25)
+setSpeed(55)
 state.auto = autoEnabled()
 showAutoButton()
 if not state.auto then state.autoText = "Auto Hop desligado" end
@@ -863,7 +898,6 @@ table.insert(connections, collectBtn.MouseButton1Click:Connect(function()
 		paperCooldown = {}
 		needRescan = true
 		setCollect(true)
-		state.collectText = "voando"
 	else
 		setCollect(false)
 	end
@@ -898,7 +932,18 @@ table.insert(connections, autoHopBtn.MouseButton1Click:Connect(function()
 	showAutoButton()
 end))
 
--- ===== CORRER =====
+-- ===== CORRER + NOCLIP SEGURO =====
+table.insert(connections, RunService.Stepped:Connect(function()
+	if not noclipActive then return end
+	local char = player.Character
+	if not char then return end
+	for _, part in ipairs(char:GetDescendants()) do
+		if part:IsA("BasePart") and part.CanCollide then
+			part.CanCollide = false
+		end
+	end
+end))
+
 table.insert(connections, RunService.Heartbeat:Connect(function(dt)
 	if not state.run or state.collect then return end
 	local char = player.Character
@@ -925,8 +970,9 @@ end))
 task.spawn(function()
 	while gui and gui.Parent do
 		if not state.collect then
-			task.wait(0.4)
+			task.wait(0.25)
 		else
+			local token = state.collectToken
 			local codes = readCodes()
 			if codes.count >= codes.length then
 				setCollect(false)
@@ -936,22 +982,22 @@ task.spawn(function()
 				local humanoid = char and char:FindFirstChildOfClass("Humanoid")
 				local root = char and char:FindFirstChild("HumanoidRootPart")
 				if not humanoid or not root or humanoid.Health <= 0 then
-					task.wait(0.5)
+					task.wait(0.4)
 				else
 					local key, paper = pickNextPaper(codes, root.Position)
 					if not paper then
 						needRescan = true
 						state.collectText = "aguardando"
-						task.wait(1.2)
+						task.wait(1.0)
 					else
 						local beforeCount = codes.count
 						state.collectText = paper.digit and ("voo p/ " .. paper.digit) or "voo p/ papel"
-						flyToPos(humanoid, root, paper.pos)
+						flyToPos(humanoid, root, paper.pos, token)
 
-						if state.collect and root.Parent then
+						if activeCollect(token) and root.Parent then
 							local prompts = findPromptsNear(paper.pos)
 							for i = 1, math.min(#prompts, 3) do
-								if not state.collect then break end
+								if not activeCollect(token) then break end
 								state.collectText = "pegando..."
 								triggerPrompt(prompts[i].prompt)
 								task.wait(0.35)
@@ -959,12 +1005,14 @@ task.spawn(function()
 							end
 						end
 
-						if readCodes().count > beforeCount then
-							paperCooldown[key] = math.huge
-						else
-							paperCooldown[key] = os.clock() + 8
+						if activeCollect(token) then
+							if readCodes().count > beforeCount then
+								paperCooldown[key] = math.huge
+							else
+								paperCooldown[key] = os.clock() + 8
+							end
 						end
-						task.wait(0.5)
+						task.wait(0.35)
 					end
 				end
 			end
@@ -1081,6 +1129,7 @@ task.spawn(function()
 end)
 
 getgenv().N3xoClean = function()
+	setCollect(false)
 	for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
 	clearPapers(true)
 	if gui then gui:Destroy() end
