@@ -1,4 +1,4 @@
--- Script completo pronto para Delta (UI compacta sem borda ~30% opacidade, botões em verde-água, ESP fixo, voo 40 fixo, Coletar, Procurar, Reset, Hop).
+-- Script completo pronto para Delta (UI compacta sem borda ~30% opacidade, botões em verde-água, clique fixo em 589, 241).
 
 local SOURCE = [==[
 
@@ -11,6 +11,10 @@ local WAIT_SECONDS = 12        -- tempo olhando cada servidor antes de pular
 local SWEEP_RANGE = 3200       -- alcance da busca de codigos/papeis no mapa
 local SWEEP_STEP = 260         -- passo entre os pontos do Procurar
 local COLLECT_DIST = 28        -- distancia maxima pra tentar acionar o prompt/botao
+
+local TAP_X = 589              -- coordenada X do botao PEGAR na tela
+local TAP_Y = 241              -- coordenada Y do botao PEGAR na tela
+local FLY_TAP_INTERVAL = 0.45  -- intervalo de clique enquanto voa ate o papel
 
 local BUNKER_POS = Vector3.new(-74, -29, 120)
 local BUNKER_KEY = "bunker_fixed"
@@ -565,7 +569,7 @@ local function resetPapers()
 	statusLabel.Text = "resetando..."
 end
 
--- ===== COLETA AUTOMATICA (VOO 40 + TOQUE NO PEGAR) =====
+-- ===== COLETA AUTOMATICA (VOO 40 + CLIQUE EM 589, 241) =====
 local function setNoclip(active, char)
 	if active then
 		if not char then return end
@@ -625,59 +629,19 @@ local function findPromptsNear(pos)
 	return list
 end
 
-local function sendTapAt(x, y)
+local function tapFixedCoord()
 	if not VIM then return end
 	pcall(function()
 		if VIM.SendTouchInput then
-			VIM:SendTouchInput(0, Enum.UserInputType.Touch, Vector2.new(x, y))
-			task.wait(0.06)
-			VIM:SendTouchInput(0, Enum.UserInputType.Touch, Vector2.new(x, y))
+			VIM:SendTouchInput(0, Enum.UserInputType.Touch, Vector2.new(TAP_X, TAP_Y))
+			task.wait(0.05)
+			VIM:SendTouchInput(0, Enum.UserInputType.Touch, Vector2.new(TAP_X, TAP_Y))
 			return
 		end
-		VIM:SendMouseButtonEvent(x, y, 0, true, game, 1)
-		task.wait(0.07)
-		VIM:SendMouseButtonEvent(x, y, 0, false, game, 1)
+		VIM:SendMouseButtonEvent(TAP_X, TAP_Y, 0, true, game, 1)
+		task.wait(0.05)
+		VIM:SendMouseButtonEvent(TAP_X, TAP_Y, 0, false, game, 1)
 	end)
-end
-
-local function clickPegarButtons()
-	local roots = { player:FindFirstChild("PlayerGui") }
-	pcall(function()
-		local cg = game:GetService("CoreGui")
-		if cg then table.insert(roots, cg) end
-	end)
-	local clicked = false
-	for _, container in ipairs(roots) do
-		if container then
-			for _, obj in ipairs(container:GetDescendants()) do
-				if obj:IsDescendantOf(gui) then continue end
-				if obj:IsA("GuiButton") and obj.Visible and obj.AbsoluteSize.X > 12 and obj.AbsoluteSize.Y > 12 then
-					local label = obj.Name
-					if obj:IsA("TextButton") then
-						label = label .. " " .. tostring(obj.Text)
-					else
-						local t = obj:FindFirstChildWhichIsA("TextLabel", true)
-						if t then label = label .. " " .. tostring(t.Text) end
-					end
-					if containsAny(label, TAKE_WORDS) then
-						pcall(function()
-							if firesignal then
-								firesignal(obj.MouseButton1Down)
-								firesignal(obj.MouseButton1Click)
-								firesignal(obj.Activated)
-								firesignal(obj.MouseButton1Up)
-							end
-						end)
-						local cx = obj.AbsolutePosition.X + obj.AbsoluteSize.X * 0.5
-						local cy = obj.AbsolutePosition.Y + obj.AbsoluteSize.Y * 0.5
-						sendTapAt(cx, cy)
-						clicked = true
-					end
-				end
-			end
-		end
-	end
-	return clicked
 end
 
 local function activeCollect(token)
@@ -691,6 +655,7 @@ local function flyToPos(humanoid, root, targetPos, token)
 	local detourUntil = 0
 	local lastCheckPos = root.Position
 	local lastCheckTime = os.clock()
+	local lastTapTime = 0
 	local pullbacks = 0
 
 	setNoclip(true, humanoid.Parent)
@@ -703,6 +668,11 @@ local function flyToPos(humanoid, root, targetPos, token)
 		local distToGoal = (goal - root.Position).Magnitude
 		if distToGoal <= 2.2 then break end
 		if now - startTime > 45 then break end
+
+		if now - lastTapTime >= FLY_TAP_INTERVAL then
+			lastTapTime = now
+			task.spawn(tapFixedCoord)
+		end
 
 		local effectiveGoal = (distToGoal < 14) and goal or (goal + detourOffset)
 		local delta = effectiveGoal - root.Position
@@ -750,35 +720,14 @@ local function flyToPos(humanoid, root, targetPos, token)
 end
 
 local function triggerPrompt(prompt)
-	local fired = false
 	pcall(function()
 		prompt.Enabled = true
 		prompt.MaxActivationDistance = math.max(prompt.MaxActivationDistance, 40)
 	end)
 	pcall(function()
-		if fireproximityprompt then
-			fireproximityprompt(prompt)
-			fired = true
-		end
+		if fireproximityprompt then fireproximityprompt(prompt) end
 	end)
-	pcall(function()
-		prompt:InputHoldBegin()
-		task.wait(math.max(0.18, math.min(prompt.HoldDuration, 1.2)))
-		prompt:InputHoldEnd()
-		fired = true
-	end)
-	if VIM then
-		pcall(function()
-			local key = prompt.KeyboardKeyCode
-			if key and key ~= Enum.KeyCode.Unknown then
-				VIM:SendKeyEvent(true, key, false, game)
-				task.wait(0.15)
-				VIM:SendKeyEvent(false, key, false, game)
-			end
-		end)
-	end
-	clickPegarButtons()
-	return fired
+	tapFixedCoord()
 end
 
 local function pickNextPaper(codes, myPos)
@@ -965,16 +914,16 @@ task.spawn(function()
 									for i = 1, math.min(#prompts, 3) do
 										if not activeCollect(token) then break end
 										triggerPrompt(prompts[i].prompt)
-										task.wait(0.18)
+										task.wait(0.14)
 									end
 								else
-									clickPegarButtons()
+									tapFixedCoord()
 								end
 								if readCodes().count > beforeCount then
 									gotIt = true
 									break
 								end
-								task.wait(0.25)
+								task.wait(0.2)
 							end
 						end
 
