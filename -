@@ -1,4 +1,4 @@
--- Script completo pronto para Delta (sem Correr, seletor de velocidade de voo, auto-pegar com toque no PEGAR, busca longa distância).
+-- Script completo pronto para Delta (sem Correr, seletor de velocidade de voo, auto-pegar reforçado para PEGAR/ProximityPrompt, busca longa distância).
 
 local SOURCE = [==[
 
@@ -12,7 +12,7 @@ local MIN_DIGITS = 1           -- digitos de codigo que o servidor precisa ter p
 local WAIT_SECONDS = 12        -- tempo olhando cada servidor antes de pular
 local SWEEP_RANGE = 3200       -- alcance da busca de codigos/papeis no mapa
 local SWEEP_STEP = 260         -- passo entre os pontos do Procurar
-local COLLECT_DIST = 26        -- distancia maxima pra tentar acionar o prompt/botao
+local COLLECT_DIST = 28        -- distancia maxima pra tentar acionar o prompt/botao
 
 local BUNKER_POS = Vector3.new(-74, -29, 120)
 local BUNKER_KEY = "bunker_fixed"
@@ -657,13 +657,13 @@ end
 local function findPromptsNear(pos)
 	local list = {}
 	for _, obj in ipairs(workspace:GetDescendants()) do
-		if obj:IsA("ProximityPrompt") and obj.Enabled then
+		if obj:IsA("ProximityPrompt") then
 			local p = basePartOf(obj)
 			if p then
 				local d = (p.Position - pos).Magnitude
 				if d <= COLLECT_DIST then
 					local isTake = containsAny(obj.ActionText .. " " .. obj.ObjectText, TAKE_WORDS)
-					table.insert(list, { prompt = obj, dist = d, score = isTake and 0 or 1 })
+					table.insert(list, { prompt = obj, part = p, dist = d, score = isTake and 0 or 1 })
 				end
 			end
 		end
@@ -673,6 +673,21 @@ local function findPromptsNear(pos)
 		return a.dist < b.dist
 	end)
 	return list
+end
+
+local function sendTapAt(x, y)
+	if not VIM then return end
+	pcall(function()
+		if VIM.SendTouchInput then
+			VIM:SendTouchInput(0, Enum.UserInputType.Touch, Vector2.new(x, y))
+			task.wait(0.06)
+			VIM:SendTouchInput(0, Enum.UserInputType.Touch, Vector2.new(x, y))
+			return
+		end
+		VIM:SendMouseButtonEvent(x, y, 0, true, game, 1)
+		task.wait(0.07)
+		VIM:SendMouseButtonEvent(x, y, 0, false, game, 1)
+	end)
 end
 
 local function clickPegarButtons()
@@ -686,7 +701,7 @@ local function clickPegarButtons()
 		if container then
 			for _, obj in ipairs(container:GetDescendants()) do
 				if obj:IsDescendantOf(gui) then continue end
-				if obj:IsA("GuiButton") and obj.Visible and obj.AbsoluteSize.X > 10 and obj.AbsoluteSize.Y > 10 then
+				if obj:IsA("GuiButton") and obj.Visible and obj.AbsoluteSize.X > 12 and obj.AbsoluteSize.Y > 12 then
 					local label = obj.Name
 					if obj:IsA("TextButton") then
 						label = label .. " " .. tostring(obj.Text)
@@ -697,19 +712,15 @@ local function clickPegarButtons()
 					if containsAny(label, TAKE_WORDS) then
 						pcall(function()
 							if firesignal then
-								firesignal(obj.Activated)
+								firesignal(obj.MouseButton1Down)
 								firesignal(obj.MouseButton1Click)
+								firesignal(obj.Activated)
+								firesignal(obj.MouseButton1Up)
 							end
 						end)
-						if VIM then
-							local cx = obj.AbsolutePosition.X + obj.AbsoluteSize.X * 0.5
-							local cy = obj.AbsolutePosition.Y + obj.AbsoluteSize.Y * 0.5
-							pcall(function()
-								VIM:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
-								task.wait(0.08)
-								VIM:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
-							end)
-						end
+						local cx = obj.AbsolutePosition.X + obj.AbsoluteSize.X * 0.5
+						local cy = obj.AbsolutePosition.Y + obj.AbsoluteSize.Y * 0.5
+						sendTapAt(cx, cy)
 						clicked = true
 					end
 				end
@@ -792,19 +803,21 @@ end
 local function triggerPrompt(prompt)
 	local fired = false
 	pcall(function()
+		prompt.Enabled = true
+		prompt.MaxActivationDistance = math.max(prompt.MaxActivationDistance, 40)
+	end)
+	pcall(function()
 		if fireproximityprompt then
 			fireproximityprompt(prompt)
 			fired = true
 		end
 	end)
-	if not fired then
-		pcall(function()
-			prompt:InputHoldBegin()
-			task.wait(math.max(0.18, math.min(prompt.HoldDuration, 1.2)))
-			prompt:InputHoldEnd()
-			fired = true
-		end)
-	end
+	pcall(function()
+		prompt:InputHoldBegin()
+		task.wait(math.max(0.18, math.min(prompt.HoldDuration, 1.2)))
+		prompt:InputHoldEnd()
+		fired = true
+	end)
 	if VIM then
 		pcall(function()
 			local key = prompt.KeyboardKeyCode
@@ -816,6 +829,7 @@ local function triggerPrompt(prompt)
 		end)
 	end
 	clickPegarButtons()
+	return fired
 end
 
 local function pickNextPaper(codes, myPos)
@@ -1033,6 +1047,7 @@ task.spawn(function()
 						task.wait(1.0)
 					else
 						local beforeCount = codes.count
+						local gotIt = false
 						state.collectText = paper.digit and ("voo p/ " .. paper.digit) or "voo p/ papel"
 						flyToPos(humanoid, root, paper.pos, token)
 
@@ -1040,29 +1055,37 @@ task.spawn(function()
 							local holdUntil = os.clock() + math.random(ARRIVE_WAIT_MIN, ARRIVE_WAIT_MAX)
 							while activeCollect(token) and os.clock() < holdUntil do
 								state.collectText = "pegando..."
+								local prompts = findPromptsNear(paper.pos)
+								local anchorPos = paper.pos
+								if #prompts > 0 and prompts[1].part then
+									anchorPos = prompts[1].part.Position
+								end
 								if root.Parent then
 									root.AssemblyLinearVelocity = Vector3.zero
-									root.CFrame = CFrame.new(paper.pos + Vector3.new(0, 0.8, 0))
+									root.CFrame = CFrame.new(anchorPos + Vector3.new(0, 0.8, 0))
 								end
-								local prompts = findPromptsNear(paper.pos)
 								if #prompts > 0 then
 									for i = 1, math.min(#prompts, 3) do
 										if not activeCollect(token) then break end
 										triggerPrompt(prompts[i].prompt)
-										task.wait(0.2)
+										task.wait(0.18)
 									end
 								else
 									clickPegarButtons()
 								end
-								if readCodes().count > beforeCount then break end
-								task.wait(0.3)
+								if readCodes().count > beforeCount then
+									gotIt = true
+									break
+								end
+								task.wait(0.25)
 							end
 						end
 
 						if activeCollect(token) then
-							if readCodes().count > beforeCount then
+							if gotIt or readCodes().count > beforeCount then
 								paperCooldown[key] = math.huge
 							else
+								state.collectText = "sem pegar"
 								paperCooldown[key] = os.clock() + 10
 							end
 						end
