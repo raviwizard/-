@@ -23,7 +23,6 @@ local Teleport = cr(game:GetService("TeleportService"))
 local PathfindingService = cr(game:GetService("PathfindingService"))
 local player = Players.LocalPlayer
 
--- fecha versões antigas do script
 for _, name in ipairs({ "MegaAC", "N3xoClean" }) do
 	if getgenv()[name] then pcall(getgenv()[name]) end
 end
@@ -62,6 +61,7 @@ local BUNKER_COLOR = Color3.fromRGB(120, 200, 255)
 local gui = Instance.new("ScreenGui")
 gui.Name = "Gui"
 gui.ResetOnSpawn = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 pcall(function()
 	gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
 end)
@@ -73,8 +73,8 @@ local function round(obj, radius)
 	c.Parent = obj
 end
 
-local PANEL_W = 212
-local PANEL_H = 220
+local PANEL_W = 224
+local PANEL_H = 224
 
 local panel = Instance.new("Frame")
 panel.AnchorPoint = Vector2.new(1, 0)
@@ -85,17 +85,14 @@ panel.BackgroundTransparency = 0.08
 panel.BorderSizePixel = 0
 panel.Active = true
 panel.Draggable = true
+panel.ClipsDescendants = true
 panel.Parent = gui
 round(panel, 10)
-
-local outline = Instance.new("UIStroke")
-outline.Color = Color3.new(1, 1, 1)
-outline.Transparency = 0.9
-outline.Parent = panel
 
 local topBar = Instance.new("Frame")
 topBar.Size = UDim2.new(1, 0, 0, 24)
 topBar.BackgroundTransparency = 1
+topBar.ZIndex = 3
 topBar.Parent = panel
 
 local minimizeBtn = Instance.new("TextButton")
@@ -107,44 +104,48 @@ minimizeBtn.TextColor3 = TEXT
 minimizeBtn.Font = Enum.Font.GothamBold
 minimizeBtn.TextSize = 12
 minimizeBtn.Text = "-"
+minimizeBtn.ZIndex = 4
 minimizeBtn.Parent = topBar
 round(minimizeBtn, 6)
 
 local body = Instance.new("Frame")
 body.Position = UDim2.new(0, 6, 0, 26)
-body.Size = UDim2.new(1, -12, 1, -32)
+body.Size = UDim2.new(1, -12, 1, -30)
 body.BackgroundTransparency = 1
+body.ClipsDescendants = true
+body.ZIndex = 2
 body.Parent = panel
 
-local bodyLayout = Instance.new("UIListLayout")
-bodyLayout.SortOrder = Enum.SortOrder.LayoutOrder
-bodyLayout.Padding = UDim.new(0, 4)
-bodyLayout.Parent = body
-
-local function makeRow(order, height)
+local function makeRow(y, height)
 	local f = Instance.new("Frame")
-	f.LayoutOrder = order
+	f.Position = UDim2.new(0, 0, 0, y)
 	f.Size = UDim2.new(1, 0, 0, height)
 	f.BackgroundTransparency = 1
+	f.ZIndex = 3
 	f.Parent = body
 	return f
 end
 
-local function makeBtn(parent, text, bg)
+local function makeBtn(parent, text, bg, x, w)
 	local b = Instance.new("TextButton")
+	b.Position = UDim2.new(0, x, 0, 0)
+	b.Size = UDim2.new(0, w, 1, 0)
 	b.BackgroundColor3 = bg or BUTTON
 	b.BorderSizePixel = 0
 	b.TextColor3 = TEXT
 	b.Font = Enum.Font.GothamSemibold
 	b.TextSize = 11
 	b.Text = text
+	b.ZIndex = 4
 	b.Parent = parent
 	round(b, 6)
 	return b
 end
 
-local function makeText(parent, size, font, color, align)
+local function makeText(parent, x, y, w, h, size, font, color, align)
 	local l = Instance.new("TextLabel")
+	l.Position = UDim2.new(0, x, 0, y)
+	l.Size = UDim2.new(0, w, 0, h)
 	l.BackgroundTransparency = 1
 	l.TextXAlignment = align or Enum.TextXAlignment.Left
 	l.TextYAlignment = Enum.TextYAlignment.Center
@@ -153,71 +154,47 @@ local function makeText(parent, size, font, color, align)
 	l.TextSize = size
 	l.TextColor3 = color
 	l.Text = ""
+	l.ZIndex = 4
 	l.Parent = parent
 	return l
 end
 
+local W = PANEL_W - 12
+
 -- Linha 1: Código e Ordem
-local infoRow = makeRow(1, 30)
-local codeLabel = makeText(infoRow, 14, Enum.Font.GothamBold, TEXT)
-codeLabel.Size = UDim2.new(1, 0, 0, 15)
-local orderLabel = makeText(infoRow, 10, Enum.Font.GothamMedium, DIM)
-orderLabel.Position = UDim2.new(0, 0, 0, 15)
-orderLabel.Size = UDim2.new(1, 0, 0, 14)
+local infoRow = makeRow(0, 30)
+local codeLabel = makeText(infoRow, 0, 0, W, 15, 13, Enum.Font.GothamBold, TEXT)
+local orderLabel = makeText(infoRow, 0, 15, W, 14, 10, Enum.Font.GothamMedium, DIM)
 
 -- Linha 2: Toggles (Esp / Procurar / Correr)
-local toggleRow = makeRow(2, 24)
-local espBtn = makeBtn(toggleRow, "Esp", GREEN)
-espBtn.Position = UDim2.new(0, 0, 0, 0)
-espBtn.Size = UDim2.new(0.32, 0, 1, 0)
-
-local sweepBtn = makeBtn(toggleRow, "Procurar", GREEN)
-sweepBtn.Position = UDim2.new(0.34, 0, 0, 0)
-sweepBtn.Size = UDim2.new(0.32, 0, 1, 0)
-
-local runBtn = makeBtn(toggleRow, "Correr", RED)
-runBtn.Position = UDim2.new(0.68, 0, 0, 0)
-runBtn.Size = UDim2.new(0.32, 0, 1, 0)
+local toggleRow = makeRow(34, 24)
+local gap = 4
+local tW = math.floor((W - gap * 2) / 3)
+local espBtn = makeBtn(toggleRow, "Esp", GREEN, 0, tW)
+local sweepBtn = makeBtn(toggleRow, "Procurar", GREEN, tW + gap, tW)
+local runBtn = makeBtn(toggleRow, "Correr", RED, (tW + gap) * 2, W - (tW + gap) * 2)
 
 -- Linha 3: Velocidade + Reset
-local speedRow = makeRow(3, 24)
-local lessBtn = makeBtn(speedRow, "-", BUTTON)
-lessBtn.Position = UDim2.new(0, 0, 0, 0)
-lessBtn.Size = UDim2.new(0, 24, 1, 0)
-
-local speedLabel = makeText(speedRow, 11, Enum.Font.GothamSemibold, TEXT, Enum.TextXAlignment.Center)
-speedLabel.Position = UDim2.new(0, 26, 0, 0)
-speedLabel.Size = UDim2.new(0, 56, 1, 0)
-
-local moreBtn = makeBtn(speedRow, "+", BUTTON)
-moreBtn.Position = UDim2.new(0, 84, 0, 0)
-moreBtn.Size = UDim2.new(0, 24, 1, 0)
-
-local resetBtn = makeBtn(speedRow, "Reset", BUTTON)
-resetBtn.Position = UDim2.new(0, 114, 0, 0)
-resetBtn.Size = UDim2.new(1, -114, 1, 0)
+local speedRow = makeRow(62, 24)
+local lessBtn = makeBtn(speedRow, "-", BUTTON, 0, 24)
+local speedLabel = makeText(speedRow, 26, 0, 54, 24, 11, Enum.Font.GothamSemibold, TEXT, Enum.TextXAlignment.Center)
+local moreBtn = makeBtn(speedRow, "+", BUTTON, 82, 24)
+local resetBtn = makeBtn(speedRow, "Reset", BUTTON, 112, W - 112)
 
 -- Linha 4: Coletar automático
-local collectRow = makeRow(4, 24)
-local collectBtn = makeBtn(collectRow, "Coletar", RED)
-collectBtn.Position = UDim2.new(0, 0, 0, 0)
-collectBtn.Size = UDim2.new(1, 0, 1, 0)
+local collectRow = makeRow(90, 24)
+local collectBtn = makeBtn(collectRow, "Coletar", RED, 0, W)
 
 -- Linha 5: Hop 1x + Auto Hop
-local hopRow = makeRow(5, 24)
-local hopOnceBtn = makeBtn(hopRow, "Hop 1x", BUTTON)
-hopOnceBtn.Position = UDim2.new(0, 0, 0, 0)
-hopOnceBtn.Size = UDim2.new(0.42, -2, 1, 0)
+local hopRow = makeRow(118, 24)
+local hop1W = math.floor((W - gap) * 0.42)
+local hopOnceBtn = makeBtn(hopRow, "Hop 1x", BUTTON, 0, hop1W)
+local autoHopBtn = makeBtn(hopRow, "Auto Hop", RED, hop1W + gap, W - hop1W - gap)
 
-local autoHopBtn = makeBtn(hopRow, "Auto Hop", RED)
-autoHopBtn.Position = UDim2.new(0.42, 2, 0, 0)
-autoHopBtn.Size = UDim2.new(0.58, -2, 1, 0)
-
--- Linha 6: Status compacto
-local statusRow = makeRow(6, 40)
-local statusLabel = makeText(statusRow, 10, Enum.Font.GothamMedium, DIM)
+-- Linha 6: Status
+local statusRow = makeRow(146, 44)
+local statusLabel = makeText(statusRow, 0, 0, W, 44, 10, Enum.Font.GothamMedium, DIM)
 statusLabel.TextYAlignment = Enum.TextYAlignment.Top
-statusLabel.Size = UDim2.new(1, 0, 1, 0)
 
 local minimized = false
 table.insert(connections, minimizeBtn.MouseButton1Click:Connect(function()
@@ -401,7 +378,7 @@ local function clearPapers(includeFixed)
 			removePaper(key)
 		end
 	end
-	table.clear(triedPapers)
+	triedPapers = {}
 	if not includeFixed then
 		ensureBunkerMarker()
 	end
@@ -732,22 +709,23 @@ local function refresh()
 
 	local total = 0
 	for _, paper in pairs(papers) do
-		if paper.fixed then continue end
-		total = total + 1
-		local name, color = "Papel ?", PAPER_UNKNOWN
-		if paper.digit then
-			name = "Papel " .. paper.digit
-			if codes.have[paper.digit] then
-				name = name .. " (pego)"
-				color = PAPER_TAKEN
-			else
-				color = PAPER_NEW
+		if not paper.fixed then
+			total = total + 1
+			local name, color = "Papel ?", PAPER_UNKNOWN
+			if paper.digit then
+				name = "Papel " .. paper.digit
+				if codes.have[paper.digit] then
+					name = name .. " (pego)"
+					color = PAPER_TAKEN
+				else
+					color = PAPER_NEW
+				end
 			end
+			local distance = myPos and (paper.pos - myPos).Magnitude or 0
+			paper.board.Enabled = state.esp
+			paper.text.Text = name .. "\n" .. math.floor(distance) .. " m"
+			paper.text.TextColor3 = color
 		end
-		local distance = myPos and (paper.pos - myPos).Magnitude or 0
-		paper.board.Enabled = state.esp
-		paper.text.Text = name .. "\n" .. math.floor(distance) .. " m"
-		paper.text.TextColor3 = color
 	end
 
 	local sweepText = state.sweepFailed and "erro" or state.sweepText
@@ -805,7 +783,7 @@ end))
 
 table.insert(connections, collectBtn.MouseButton1Click:Connect(function()
 	if not state.collect then
-		table.clear(triedPapers)
+		triedPapers = {}
 		needRescan = true
 		setCollect(true)
 		state.collectText = "buscando"
@@ -867,7 +845,6 @@ table.insert(connections, workspace.DescendantAdded:Connect(function(obj)
 end))
 
 -- ===== LOOPS =====
--- 0) coleta automática de papéis
 task.spawn(function()
 	while gui and gui.Parent do
 		if not state.collect then
@@ -877,48 +854,43 @@ task.spawn(function()
 			if codes.count >= codes.length then
 				setCollect(false)
 				state.collectText = "completo"
-				continue
-			end
-
-			local char = player.Character
-			local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-			local root = char and char:FindFirstChild("HumanoidRootPart")
-			if not humanoid or not root or humanoid.Health <= 0 then
-				task.wait(0.5)
-				continue
-			end
-
-			local key, paper = pickNextPaper(codes, root.Position)
-			if not paper then
-				setCollect(false)
-				state.collectText = "sem papéis"
-				continue
-			end
-
-			state.collectText = paper.digit and ("indo p/ " .. paper.digit) or "indo p/ papel"
-			moveToPos(humanoid, root, paper.pos)
-			if not state.collect then break end
-
-			local prompt = findPromptNear(paper.pos)
-			if prompt then
-				pcall(function()
-					if fireproximityprompt then
-						fireproximityprompt(prompt)
+			else
+				local char = player.Character
+				local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+				local root = char and char:FindFirstChild("HumanoidRootPart")
+				if not humanoid or not root or humanoid.Health <= 0 then
+					task.wait(0.5)
+				else
+					local key, paper = pickNextPaper(codes, root.Position)
+					if not paper then
+						setCollect(false)
+						state.collectText = "sem papéis"
 					else
-						prompt:InputHoldBegin()
-						task.wait(math.max(0.05, prompt.HoldDuration))
-						prompt:InputHoldEnd()
-					end
-				end)
-			end
+						state.collectText = paper.digit and ("indo p/ " .. paper.digit) or "indo p/ papel"
+						moveToPos(humanoid, root, paper.pos)
+						if not state.collect then break end
 
-			triedPapers[key] = true
-			task.wait(0.6)
+						local prompt = findPromptNear(paper.pos)
+						if prompt then
+							pcall(function()
+								if fireproximityprompt then
+									fireproximityprompt(prompt)
+								else
+									prompt:InputHoldBegin()
+									task.wait(math.max(0.05, prompt.HoldDuration))
+									prompt:InputHoldEnd()
+								end
+							end)
+						end
+						triedPapers[key] = true
+						task.wait(0.6)
+					end
+				end
+			end
 		end
 	end
 end)
 
--- 1) varredura
 task.spawn(function()
 	while gui and gui.Parent do
 		local streaming = true
@@ -965,7 +937,6 @@ task.spawn(function()
 	end
 end)
 
--- 2) lê os papéis e atualiza a tela
 task.spawn(function()
 	local scanning = false
 	local lastScan = 0
@@ -987,7 +958,6 @@ task.spawn(function()
 	end
 end)
 
--- 3) troca de servidor
 task.spawn(function()
 	local startedAt = os.clock()
 	local found = false
@@ -1029,7 +999,6 @@ task.spawn(function()
 	end
 end)
 
--- ===== FECHAR =====
 getgenv().N3xoClean = function()
 	for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
 	clearPapers(true)
