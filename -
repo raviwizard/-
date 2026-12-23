@@ -1,16 +1,18 @@
--- Script completo pronto para Delta (UI fixa, Bunker -74,-29,120, Reset, Hop 1x, Auto Hop, Coletar 55 + desvio + toggle seguro).
+-- Script completo pronto para Delta (velocidade 50, voo ate o papel, pausa de 3 a 5s para pegar, sem parar no meio).
 
 local SOURCE = [==[
 
 -- ===== AJUSTES (pode mudar) =====
-local MIN_SPEED = 15           -- velocidade mínima do botão Correr
-local MAX_SPEED = 55           -- limite da velocidade
-local COLLECT_FLY_SPEED = 55   -- velocidade do voo na coleta
-local MIN_DIGITS = 1           -- dígitos de código que o servidor precisa ter pra você ficar
+local MIN_SPEED = 15           -- velocidade minima do botao Correr
+local MAX_SPEED = 50           -- limite da velocidade
+local COLLECT_FLY_SPEED = 50   -- velocidade do voo na coleta
+local ARRIVE_WAIT_MIN = 3      -- tempo minimo parado no papel tentando pegar
+local ARRIVE_WAIT_MAX = 5      -- tempo maximo parado no papel tentando pegar
+local MIN_DIGITS = 1           -- digitos de codigo que o servidor precisa ter pra voce ficar
 local WAIT_SECONDS = 12        -- tempo olhando cada servidor antes de pular
-local SWEEP_RANGE = 1400       -- até onde o Procurar pede pro servidor carregar o mapa
-local SWEEP_STEP = 180         -- distância entre os pontos do Procurar
-local COLLECT_DIST = 15        -- distância máxima pra tentar acionar o prompt do papel
+local SWEEP_RANGE = 1400       -- ate onde o Procurar pede pro servidor carregar o mapa
+local SWEEP_STEP = 180         -- distancia entre os pontos do Procurar
+local COLLECT_DIST = 22        -- distancia maxima pra tentar acionar o prompt do papel
 
 local BUNKER_POS = Vector3.new(-74, -29, 120)
 local BUNKER_KEY = "bunker_fixed"
@@ -35,7 +37,7 @@ local state = {
 	run = false,
 	collect = false,
 	collectToken = 0,
-	speed = 55,
+	speed = 50,
 	auto = false,
 	hopping = false,
 	hopFailed = false,
@@ -166,7 +168,7 @@ end
 
 local W = PANEL_W - 12
 
--- Linha 1: Código e Ordem
+-- Linha 1: Codigo e Ordem
 local infoRow = makeRow(0, 30)
 local codeLabel = makeText(infoRow, 0, 0, W, 15, 13, Enum.Font.GothamBold, TEXT)
 local orderLabel = makeText(infoRow, 0, 15, W, 14, 10, Enum.Font.GothamMedium, DIM)
@@ -186,7 +188,7 @@ local speedLabel = makeText(speedRow, 26, 0, 54, 24, 11, Enum.Font.GothamSemibol
 local moreBtn = makeBtn(speedRow, "+", BUTTON, 82, 24)
 local resetBtn = makeBtn(speedRow, "Reset", BUTTON, 112, W - 112)
 
--- Linha 4: Coletar automático
+-- Linha 4: Coletar automatico
 local collectRow = makeRow(90, 24)
 local collectBtn = makeBtn(collectRow, "Coletar", RED, 0, W)
 
@@ -213,7 +215,7 @@ local function setStateBtn(btn, active)
 	btn.BackgroundColor3 = active and GREEN or RED
 end
 
--- ===== ACHAR OS PAPÉIS =====
+-- ===== ACHAR OS PAPEIS =====
 local TAKE_WORDS = { "take", "pegar", "coletar", "grab", "pick" }
 
 local function containsAny(text, words)
@@ -440,7 +442,7 @@ local function scanAll()
 	end
 end
 
--- ===== LER O CÓDIGO DOS JOGADORES =====
+-- ===== LER O CODIGO DOS JOGADORES =====
 local function readCodes()
 	local slots, have, others = {}, {}, {}
 	local length = 4
@@ -458,7 +460,7 @@ local function readCodes()
 			end
 		end
 		if hasDigit then
-			local who = p == player and "Você" or p.DisplayName
+			local who = p == player and "Voce" or p.DisplayName
 			table.insert(others, { name = who, code = text })
 		end
 	end
@@ -493,7 +495,7 @@ local function possibleOrders(codes)
 			end
 		end
 	end
-	if #pool ~= #free then return nil, "faltam papéis" end
+	if #pool ~= #free then return nil, "faltam papeis" end
 
 	local results, seen, used, chosen = {}, {}, {}, {}
 	local function place(k)
@@ -606,16 +608,16 @@ table.insert(connections, Teleport.TeleportInitFailed:Connect(function()
 	state.hopFailed = true
 end))
 
--- ===== RESET DE PAPÉIS =====
+-- ===== RESET DE PAPEIS =====
 local needRescan = true
 local function resetPapers()
 	clearPapers(false)
 	state.lastCount = 0
 	needRescan = true
-	statusLabel.Text = "Papéis resetados. Lendo..."
+	statusLabel.Text = "Papeis resetados. Lendo..."
 end
 
--- ===== COLETA AUTOMÁTICA (VOO 55 + DESVIO + TOGGLE SEGURO) =====
+-- ===== COLETA AUTOMATICA (VOO 50 + CHEGADA REAL + PAUSA 3-5S) =====
 local function setNoclip(active, char)
 	if active then
 		if not char then return end
@@ -680,13 +682,14 @@ local function activeCollect(token)
 end
 
 local function flyToPos(humanoid, root, targetPos, token)
-	local goal = targetPos + Vector3.new(0, 1.5, 0)
+	local goal = targetPos + Vector3.new(0, 0.5, 0)
 	local speed = math.min(COLLECT_FLY_SPEED, MAX_SPEED)
 	local startTime = os.clock()
-	local lastPos = root.Position
-	local stuckCount = 0
 	local detourOffset = Vector3.zero
 	local detourUntil = 0
+	local lastCheckPos = root.Position
+	local lastCheckTime = os.clock()
+	local pullbacks = 0
 
 	setNoclip(true, humanoid.Parent)
 	setFlyState(humanoid, root, true)
@@ -695,12 +698,12 @@ local function flyToPos(humanoid, root, targetPos, token)
 		local now = os.clock()
 		if now > detourUntil then detourOffset = Vector3.zero end
 
-		local effectiveGoal = goal + detourOffset
-		local delta = effectiveGoal - root.Position
-		local dist = (goal - root.Position).Magnitude
-		if dist <= 3.5 then break end
-		if now - startTime > 20 then break end
+		local distToGoal = (goal - root.Position).Magnitude
+		if distToGoal <= 2.2 then break end
+		if now - startTime > 45 then break end
 
+		local effectiveGoal = (distToGoal < 14) and goal or (goal + detourOffset)
+		local delta = effectiveGoal - root.Position
 		local dt = RunService.Heartbeat:Wait()
 		if not activeCollect(token) then break end
 
@@ -712,27 +715,38 @@ local function flyToPos(humanoid, root, targetPos, token)
 		local step = math.min(delta.Magnitude, speed * dt)
 		local nextPos = root.Position + dir * step
 
-		local actualDelta = (root.Position - lastPos).Magnitude
-		if actualDelta < 0.08 and dist > 8 then
-			stuckCount = stuckCount + 1
-			if stuckCount % 8 == 0 then
-				local side = (stuckCount % 16 == 0) and 14 or -14
-				detourOffset = Vector3.new(side, 12, -side * 0.5)
-				detourUntil = now + 1.4
-			end
-			if stuckCount >= 45 then break end
-		else
-			stuckCount = 0
-		end
-
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
 		root.CFrame = CFrame.lookAt(nextPos, Vector3.new(goal.X, nextPos.Y, goal.Z))
-		lastPos = root.Position
+
+		-- So desvia se ficar parado de verdade por >1.2s (nao desiste no meio do caminho)
+		if now - lastCheckTime >= 1.2 then
+			local moved = (root.Position - lastCheckPos).Magnitude
+			if moved < 2.0 and distToGoal > 6 then
+				pullbacks = pullbacks + 1
+				local side = (pullbacks % 2 == 0) and 16 or -16
+				local lift = (pullbacks % 3 == 0) and 18 or 10
+				detourOffset = Vector3.new(side, lift, -side * 0.4)
+				detourUntil = now + 1.8
+				if pullbacks >= 10 then
+					root.CFrame = CFrame.new(goal + Vector3.new(0, 1.5, 0))
+					task.wait(0.2)
+					break
+				end
+			end
+			lastCheckPos = root.Position
+			lastCheckTime = now
+		end
+	end
+
+	-- Encosta bem no papel antes de soltar o voo
+	if activeCollect(token) and root.Parent then
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.CFrame = CFrame.new(goal + Vector3.new(0, 0.8, 0))
 	end
 
 	setFlyState(humanoid, root, false)
-	return (root.Position - goal).Magnitude <= 9
+	return (root.Position - goal).Magnitude <= 8
 end
 
 local function triggerPrompt(prompt)
@@ -746,17 +760,17 @@ local function triggerPrompt(prompt)
 	if not fired then
 		pcall(function()
 			prompt:InputHoldBegin()
-			task.wait(math.max(0.12, math.min(prompt.HoldDuration, 1.2)))
+			task.wait(math.max(0.18, math.min(prompt.HoldDuration, 1.2)))
 			prompt:InputHoldEnd()
 			fired = true
 		end)
 	end
-	if VIM and prompt.KeypadCode == nil then
+	if VIM then
 		pcall(function()
 			local key = prompt.KeyboardKeyCode
 			if key and key ~= Enum.KeyCode.Unknown then
 				VIM:SendKeyEvent(true, key, false, game)
-				task.wait(0.15)
+				task.wait(0.2)
 				VIM:SendKeyEvent(false, key, false, game)
 			end
 		end)
@@ -785,7 +799,7 @@ end
 -- ===== ATUALIZAR A TELA =====
 local function refresh()
 	local codes = readCodes()
-	codeLabel.Text = "Código: " .. codes.spaced
+	codeLabel.Text = "Codigo: " .. codes.spaced
 
 	if codes.count < state.lastCount then
 		clearPapers(false)
@@ -797,7 +811,7 @@ local function refresh()
 	if why == "completo" then
 		orderLabel.Text = "Ordem: " .. codes.plain .. " (completo)"
 	elseif not orders then
-		orderLabel.Text = "Ordem: aguardando papéis"
+		orderLabel.Text = "Ordem: aguardando papeis"
 	elseif #orders == 0 then
 		orderLabel.Text = "Ordem: indefinida"
 	elseif #orders == 1 then
@@ -834,11 +848,11 @@ local function refresh()
 	end
 
 	local sweepText = state.sweepFailed and "erro" or state.sweepText
-	statusLabel.Text = "Papéis " .. total .. " | Coleta " .. state.collectText
+	statusLabel.Text = "Papeis " .. total .. " | Coleta " .. state.collectText
 		.. " | Procurar " .. sweepText .. "\n" .. state.autoText
 end
 
--- ===== BOTÕES =====
+-- ===== BOTOES =====
 local function setSpeed(value)
 	state.speed = math.max(MIN_SPEED, math.min(MAX_SPEED, value))
 	speedLabel.Text = "Vel " .. state.speed
@@ -873,7 +887,7 @@ setStateBtn(espBtn, state.esp)
 setStateBtn(sweepBtn, state.sweep)
 setStateBtn(runBtn, state.run)
 setCollect(false)
-setSpeed(55)
+setSpeed(50)
 state.auto = autoEnabled()
 showAutoButton()
 if not state.auto then state.autoText = "Auto Hop desligado" end
@@ -909,7 +923,7 @@ table.insert(connections, resetBtn.MouseButton1Click:Connect(resetPapers))
 
 table.insert(connections, hopOnceBtn.MouseButton1Click:Connect(function()
 	if not (request and queue_on_teleport) then
-		state.autoText = "Executor não suporta trocar de servidor"
+		state.autoText = "Executor nao suporta trocar de servidor"
 		return
 	end
 	task.spawn(function() hopToNewServer(false) end)
@@ -922,7 +936,7 @@ table.insert(connections, autoHopBtn.MouseButton1Click:Connect(function()
 		state.autoText = "Auto Hop desligado"
 	else
 		if not (writefile and isfile and delfile and readfile and queue_on_teleport and request) then
-			state.autoText = "Executor não suporta Auto Hop"
+			state.autoText = "Executor nao suporta Auto Hop"
 			return
 		end
 		setAutoEnabled(true)
@@ -994,14 +1008,23 @@ task.spawn(function()
 						state.collectText = paper.digit and ("voo p/ " .. paper.digit) or "voo p/ papel"
 						flyToPos(humanoid, root, paper.pos, token)
 
+						-- Fica de 3 a 5s no papel tentando pegar de verdade
 						if activeCollect(token) and root.Parent then
-							local prompts = findPromptsNear(paper.pos)
-							for i = 1, math.min(#prompts, 3) do
-								if not activeCollect(token) then break end
+							local holdUntil = os.clock() + math.random(ARRIVE_WAIT_MIN, ARRIVE_WAIT_MAX)
+							while activeCollect(token) and os.clock() < holdUntil do
 								state.collectText = "pegando..."
-								triggerPrompt(prompts[i].prompt)
-								task.wait(0.35)
+								if root.Parent then
+									root.AssemblyLinearVelocity = Vector3.zero
+									root.CFrame = CFrame.new(paper.pos + Vector3.new(0, 0.8, 0))
+								end
+								local prompts = findPromptsNear(paper.pos)
+								for i = 1, math.min(#prompts, 3) do
+									if not activeCollect(token) then break end
+									triggerPrompt(prompts[i].prompt)
+									task.wait(0.25)
+								end
 								if readCodes().count > beforeCount then break end
+								task.wait(0.35)
 							end
 						end
 
@@ -1009,7 +1032,7 @@ task.spawn(function()
 							if readCodes().count > beforeCount then
 								paperCooldown[key] = math.huge
 							else
-								paperCooldown[key] = os.clock() + 8
+								paperCooldown[key] = os.clock() + 10
 							end
 						end
 						task.wait(0.35)
@@ -1109,7 +1132,7 @@ task.spawn(function()
 			if not state.auto then
 				state.autoText = "Auto Hop desligado"
 			elseif found then
-				state.autoText = "Código achado. Parado."
+				state.autoText = "Codigo achado. Parado."
 			else
 				local left = math.max(0, math.ceil(WAIT_SECONDS - (os.clock() - startedAt)))
 				state.autoText = "Buscando... " .. left .. "s"
