@@ -1,11 +1,9 @@
--- Script completo pronto para Delta (UI minimalista escura/roxa, sem Correr, seletor de velocidade de voo, auto-pegar reforçado, busca longa distância).
+-- Script completo pronto para Delta (UI compacta sem borda ~30% opacidade, ESP fixo, voo 40 fixo, Coletar, Procurar, Reset, Hop).
 
 local SOURCE = [==[
 
 -- ===== AJUSTES (pode mudar) =====
-local MIN_FLY_SPEED = 15       -- velocidade minima do voo
-local MAX_FLY_SPEED = 120      -- limite maximo do voo
-local DEFAULT_FLY_SPEED = 50   -- velocidade inicial do voo
+local FLY_SPEED = 40           -- velocidade fixa do voo na coleta
 local ARRIVE_WAIT_MIN = 3      -- tempo minimo parado no papel tentando pegar
 local ARRIVE_WAIT_MAX = 5      -- tempo maximo parado no papel tentando pegar
 local MIN_DIGITS = 1           -- digitos de codigo que o servidor precisa ter pra voce ficar
@@ -36,16 +34,13 @@ local state = {
 	sweep = true,
 	collect = false,
 	collectToken = 0,
-	flySpeed = DEFAULT_FLY_SPEED,
-	auto = false,
 	hopping = false,
 	hopFailed = false,
-	hopNow = false,
 	lastCount = 0,
 	sweepText = "parada",
 	sweepFailed = false,
 	collectText = "parado",
-	autoText = "",
+	hopText = "",
 }
 local papers = {}
 local paperCooldown = {}
@@ -53,15 +48,14 @@ local connections = {}
 local savedCollide = {}
 local noclipActive = false
 
--- ===== INTERFACE MINIMALISTA =====
+-- ===== INTERFACE (COMPACTA, SEM BORDA, 30% OPACIDADE) =====
 local BG = Color3.fromRGB(16, 17, 22)
-local SURFACE = Color3.fromRGB(26, 27, 35)
-local BORDER = Color3.fromRGB(138, 92, 246)
-local TEXT = Color3.fromRGB(240, 242, 248)
-local DIM = Color3.fromRGB(142, 147, 162)
-local BUTTON = Color3.fromRGB(34, 36, 46)
+local BTN_BG = Color3.fromRGB(28, 30, 38)
+local TEXT = Color3.fromRGB(244, 245, 250)
+local DIM = Color3.fromRGB(185, 190, 205)
 local GREEN = Color3.fromRGB(46, 158, 108)
 local RED = Color3.fromRGB(168, 56, 72)
+local ACCENT = Color3.fromRGB(138, 92, 246)
 local PAPER_NEW = Color3.fromRGB(120, 235, 165)
 local PAPER_TAKEN = Color3.fromRGB(145, 150, 165)
 local PAPER_UNKNOWN = Color3.fromRGB(255, 214, 102)
@@ -82,114 +76,70 @@ local function round(obj, radius)
 	c.Parent = obj
 end
 
-local function stroke(obj, color, transparency, thickness)
-	local s = Instance.new("UIStroke")
-	s.Color = color
-	s.Transparency = transparency or 0.72
-	s.Thickness = thickness or 1
-	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	s.Parent = obj
-end
-
-local PANEL_W = 228
-local PANEL_H = 222
+local PANEL_W = 204
+local PANEL_H = 148
 
 local panel = Instance.new("Frame")
 panel.AnchorPoint = Vector2.new(1, 0)
 panel.Position = UDim2.new(1, -10, 0, 44)
 panel.Size = UDim2.new(0, PANEL_W, 0, PANEL_H)
 panel.BackgroundColor3 = BG
-panel.BackgroundTransparency = 0.04
+panel.BackgroundTransparency = 0.70
 panel.BorderSizePixel = 0
 panel.Active = true
 panel.Draggable = true
 panel.ClipsDescendants = true
 panel.Parent = gui
-round(panel, 14)
-stroke(panel, BORDER, 0.58, 1)
-
-local topBar = Instance.new("Frame")
-topBar.Size = UDim2.new(1, 0, 0, 28)
-topBar.BackgroundTransparency = 1
-topBar.ZIndex = 3
-topBar.Parent = panel
-
-local dot = Instance.new("Frame")
-dot.Position = UDim2.new(0, 12, 0.5, -3)
-dot.Size = UDim2.new(0, 6, 0, 6)
-dot.BackgroundColor3 = BORDER
-dot.BorderSizePixel = 0
-dot.ZIndex = 4
-dot.Parent = topBar
-round(dot, 99)
-
-local titleLabel = Instance.new("TextLabel")
-titleLabel.Position = UDim2.new(0, 24, 0, 0)
-titleLabel.Size = UDim2.new(1, -56, 1, 0)
-titleLabel.BackgroundTransparency = 1
-titleLabel.Font = Enum.Font.GothamBold
-titleLabel.TextSize = 11
-titleLabel.TextXAlignment = Enum.TextXAlignment.Left
-titleLabel.TextColor3 = DIM
-titleLabel.Text = "NEXO"
-titleLabel.ZIndex = 4
-titleLabel.Parent = topBar
+round(panel, 12)
 
 local minimizeBtn = Instance.new("TextButton")
-minimizeBtn.Position = UDim2.new(1, -30, 0, 5)
+minimizeBtn.Position = UDim2.new(1, -28, 0, 6)
 minimizeBtn.Size = UDim2.new(0, 20, 0, 18)
-minimizeBtn.BackgroundColor3 = SURFACE
+minimizeBtn.BackgroundColor3 = BTN_BG
+minimizeBtn.BackgroundTransparency = 0.45
 minimizeBtn.BorderSizePixel = 0
 minimizeBtn.TextColor3 = TEXT
 minimizeBtn.Font = Enum.Font.GothamBold
 minimizeBtn.TextSize = 12
 minimizeBtn.Text = "-"
 minimizeBtn.ZIndex = 4
-minimizeBtn.Parent = topBar
+minimizeBtn.Parent = panel
 round(minimizeBtn, 6)
-stroke(minimizeBtn, BORDER, 0.78, 1)
 
 local body = Instance.new("Frame")
-body.Position = UDim2.new(0, 10, 0, 30)
-body.Size = UDim2.new(1, -20, 1, -38)
+body.Position = UDim2.new(0, 8, 0, 8)
+body.Size = UDim2.new(1, -16, 1, -14)
 body.BackgroundTransparency = 1
 body.ClipsDescendants = true
 body.ZIndex = 2
 body.Parent = panel
 
-local function makeRow(y, height)
-	local f = Instance.new("Frame")
-	f.Position = UDim2.new(0, 0, 0, y)
-	f.Size = UDim2.new(1, 0, 0, height)
-	f.BackgroundTransparency = 1
-	f.ZIndex = 3
-	f.Parent = body
-	return f
-end
+local W = PANEL_W - 16
+local gap = 6
 
-local function makeBtn(parent, text, bg, x, w)
+local function makeBtn(parent, text, bg, x, y, w, h)
 	local b = Instance.new("TextButton")
-	b.Position = UDim2.new(0, x, 0, 0)
-	b.Size = UDim2.new(0, w, 1, 0)
-	b.BackgroundColor3 = bg or BUTTON
+	b.Position = UDim2.new(0, x, 0, y)
+	b.Size = UDim2.new(0, w, 0, h)
+	b.BackgroundColor3 = bg
+	b.BackgroundTransparency = 0.32
 	b.BorderSizePixel = 0
 	b.TextColor3 = TEXT
-	b.Font = Enum.Font.GothamMedium
+	b.Font = Enum.Font.GothamSemibold
 	b.TextSize = 11
 	b.Text = text
 	b.ZIndex = 4
 	b.Parent = parent
 	round(b, 8)
-	stroke(b, TEXT, 0.9, 1)
 	return b
 end
 
-local function makeText(parent, x, y, w, h, size, font, color, align)
+local function makeText(parent, x, y, w, h, size, font, color)
 	local l = Instance.new("TextLabel")
 	l.Position = UDim2.new(0, x, 0, y)
 	l.Size = UDim2.new(0, w, 0, h)
 	l.BackgroundTransparency = 1
-	l.TextXAlignment = align or Enum.TextXAlignment.Left
+	l.TextXAlignment = Enum.TextXAlignment.Left
 	l.TextYAlignment = Enum.TextYAlignment.Center
 	l.TextWrapped = true
 	l.Font = font
@@ -201,57 +151,29 @@ local function makeText(parent, x, y, w, h, size, font, color, align)
 	return l
 end
 
-local W = PANEL_W - 20
+-- Topo: Codigo e Ordem
+local codeLabel = makeText(body, 0, 0, W - 26, 16, 13, Enum.Font.GothamBold, TEXT)
+local orderLabel = makeText(body, 0, 17, W, 14, 10, Enum.Font.GothamMedium, DIM)
 
--- Cartao superior: Codigo e Ordem
-local infoCard = Instance.new("Frame")
-infoCard.Position = UDim2.new(0, 0, 0, 0)
-infoCard.Size = UDim2.new(1, 0, 0, 38)
-infoCard.BackgroundColor3 = SURFACE
-infoCard.BackgroundTransparency = 0.25
-infoCard.BorderSizePixel = 0
-infoCard.ZIndex = 3
-infoCard.Parent = body
-round(infoCard, 9)
-stroke(infoCard, BORDER, 0.82, 1)
+-- Linha 1: Coletar (principal) + Procurar
+local collectW = math.floor((W - gap) * 0.56)
+local collectBtn = makeBtn(body, "Coletar", RED, 0, 36, collectW, 28)
+local sweepBtn = makeBtn(body, "Procurar", GREEN, collectW + gap, 36, W - collectW - gap, 28)
 
-local codeLabel = makeText(infoCard, 9, 3, W - 18, 17, 13, Enum.Font.GothamBold, TEXT)
-local orderLabel = makeText(infoCard, 9, 20, W - 18, 15, 10, Enum.Font.GothamMedium, DIM)
+-- Linha 2: Reset + Hop
+local halfW = math.floor((W - gap) / 2)
+local resetBtn = makeBtn(body, "Reset", BTN_BG, 0, 70, halfW, 26)
+local hopBtn = makeBtn(body, "Hop", ACCENT, halfW + gap, 70, W - halfW - gap, 26)
 
--- Linha 2: Toggles (Esp / Procurar)
-local toggleRow = makeRow(44, 25)
-local gap = 6
-local tW = math.floor((W - gap) / 2)
-local espBtn = makeBtn(toggleRow, "ESP", GREEN, 0, tW)
-local sweepBtn = makeBtn(toggleRow, "Procurar", GREEN, tW + gap, W - (tW + gap))
-
--- Linha 3: Velocidade de voo + Reset
-local speedRow = makeRow(75, 25)
-local lessBtn = makeBtn(speedRow, "-", BUTTON, 0, 26)
-local speedBtn = makeBtn(speedRow, "Voo 50", SURFACE, 32, 66)
-local moreBtn = makeBtn(speedRow, "+", BUTTON, 104, 26)
-local resetBtn = makeBtn(speedRow, "Reset", BUTTON, 136, W - 136)
-
--- Linha 4: Coletar automatico
-local collectRow = makeRow(106, 27)
-local collectBtn = makeBtn(collectRow, "Coletar", RED, 0, W)
-collectBtn.Font = Enum.Font.GothamBold
-
--- Linha 5: Hop 1x + Auto Hop
-local hopRow = makeRow(139, 24)
-local hop1W = math.floor((W - gap) * 0.42)
-local hopOnceBtn = makeBtn(hopRow, "Hop 1x", BUTTON, 0, hop1W)
-local autoHopBtn = makeBtn(hopRow, "Auto Hop", RED, hop1W + gap, W - hop1W - gap)
-
--- Linha 6: Status minimalista
-local statusLabel = makeText(body, 2, 166, W - 4, 22, 9, Enum.Font.GothamMedium, DIM)
+-- Rodape: Status compacto
+local statusLabel = makeText(body, 0, 103, W, 24, 9, Enum.Font.GothamMedium, DIM)
 statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
 
 local minimized = false
 table.insert(connections, minimizeBtn.MouseButton1Click:Connect(function()
 	minimized = not minimized
 	body.Visible = not minimized
-	panel.Size = minimized and UDim2.new(0, PANEL_W, 0, 28) or UDim2.new(0, PANEL_W, 0, PANEL_H)
+	panel.Size = minimized and UDim2.new(0, PANEL_W, 0, 30) or UDim2.new(0, PANEL_W, 0, PANEL_H)
 	minimizeBtn.Text = minimized and "+" or "-"
 end))
 
@@ -409,7 +331,7 @@ end
 local function updateBunkerMarker(myPos)
 	local marker = ensureBunkerMarker()
 	local dist = myPos and (BUNKER_POS - myPos).Magnitude or 0
-	marker.board.Enabled = state.esp
+	marker.board.Enabled = true
 	marker.text.Text = "Bunker\n" .. math.floor(dist) .. " m"
 	marker.text.TextColor3 = BUNKER_COLOR
 end
@@ -563,21 +485,7 @@ local function possibleOrders(codes)
 end
 
 -- ===== TROCA DE SERVIDOR =====
-local FLAG_FILE = "n3xo_on"
 local VISITED_FILE = "n3xo_visited.json"
-
-local function autoEnabled()
-	local ok, exists = pcall(function() return isfile(FLAG_FILE) end)
-	return ok and exists == true
-end
-
-local function setAutoEnabled(on)
-	if on then
-		pcall(function() writefile(FLAG_FILE, "1") end)
-	else
-		pcall(function() delfile(FLAG_FILE) end)
-	end
-end
 
 local function loadVisited()
 	local ok, data = pcall(function() return Http:JSONDecode(readfile(VISITED_FILE)) end)
@@ -617,17 +525,14 @@ local function pickServer()
 end
 
 local queued = false
-local function hopToNewServer(retryOnFail)
+local function hopToNewServer()
 	if state.hopping then return end
 	state.hopping = true
 	state.hopFailed = false
-	state.autoText = "Trocando de servidor..."
-	local server, listFailed = pickServer()
+	state.hopText = "trocando..."
+	local server = pickServer()
 	if not server then
-		state.autoText = retryOnFail and "Sem servidor bom. Tentando..." or "Sem servidor bom agora."
-		if retryOnFail then
-			task.wait(listFailed and 8 or 4)
-		end
+		state.hopText = "sem servidor"
 		state.hopping = false
 		return
 	end
@@ -642,8 +547,8 @@ local function hopToNewServer(retryOnFail)
 		if state.hopFailed then break end
 		task.wait(1)
 	end
-	if state.hopFailed and not retryOnFail then
-		state.autoText = "Falhou ao trocar."
+	if state.hopFailed then
+		state.hopText = "falhou"
 	end
 	state.hopping = false
 end
@@ -658,10 +563,10 @@ local function resetPapers()
 	clearPapers(false)
 	state.lastCount = 0
 	needRescan = true
-	statusLabel.Text = "Resetando..."
+	statusLabel.Text = "resetando..."
 end
 
--- ===== COLETA AUTOMATICA (VOO AJUSTAVEL + TOQUE NO PEGAR) =====
+-- ===== COLETA AUTOMATICA (VOO 40 + TOQUE NO PEGAR) =====
 local function setNoclip(active, char)
 	if active then
 		if not char then return end
@@ -809,9 +714,8 @@ local function flyToPos(humanoid, root, targetPos, token)
 			pcall(function() humanoid:ChangeState(Enum.HumanoidStateType.Physics) end)
 		end
 
-		local speed = math.clamp(state.flySpeed, MIN_FLY_SPEED, MAX_FLY_SPEED)
 		local dir = delta.Magnitude > 0.01 and delta.Unit or Vector3.zero
-		local step = math.min(delta.Magnitude, speed * dt)
+		local step = math.min(delta.Magnitude, FLY_SPEED * dt)
 		local nextPos = root.Position + dir * step
 
 		root.AssemblyLinearVelocity = Vector3.zero
@@ -942,36 +846,18 @@ local function refresh()
 				end
 			end
 			local distance = myPos and (paper.pos - myPos).Magnitude or 0
-			paper.board.Enabled = state.esp
+			paper.board.Enabled = true
 			paper.text.Text = name .. "\n" .. math.floor(distance) .. " m"
 			paper.text.TextColor3 = color
 		end
 	end
 
 	local sweepText = state.sweepFailed and "erro" or state.sweepText
-	local autoPart = state.autoText ~= "" and (" · " .. state.autoText) or ""
-	statusLabel.Text = total .. " papeis · " .. state.collectText .. " · scan " .. sweepText .. autoPart
+	local hopPart = state.hopText ~= "" and (" · " .. state.hopText) or ""
+	statusLabel.Text = total .. " papeis · " .. state.collectText .. " · scan " .. sweepText .. hopPart
 end
 
 -- ===== BOTOES =====
-local SPEED_PRESETS = { 30, 50, 75, 95, 120 }
-local presetIdx = 2
-
-local function setFlySpeed(value)
-	state.flySpeed = math.clamp(value, MIN_FLY_SPEED, MAX_FLY_SPEED)
-	speedBtn.Text = "Voo " .. state.flySpeed
-end
-
-local function showAutoButton()
-	if state.auto then
-		autoHopBtn.Text = "Parar Auto"
-		autoHopBtn.BackgroundColor3 = GREEN
-	else
-		autoHopBtn.Text = "Auto Hop"
-		autoHopBtn.BackgroundColor3 = RED
-	end
-end
-
 local function setCollect(on)
 	state.collectToken = state.collectToken + 1
 	state.collect = on
@@ -987,30 +873,13 @@ local function setCollect(on)
 	end
 end
 
-setStateBtn(espBtn, state.esp)
 setStateBtn(sweepBtn, state.sweep)
 setCollect(false)
-setFlySpeed(DEFAULT_FLY_SPEED)
-state.auto = autoEnabled()
-showAutoButton()
-if not state.auto then state.autoText = "auto off" end
-
-table.insert(connections, espBtn.MouseButton1Click:Connect(function()
-	state.esp = not state.esp
-	setStateBtn(espBtn, state.esp)
-end))
 
 table.insert(connections, sweepBtn.MouseButton1Click:Connect(function()
 	state.sweep = not state.sweep
 	setStateBtn(sweepBtn, state.sweep)
 	if state.sweep then needRescan = true end
-end))
-
-table.insert(connections, lessBtn.MouseButton1Click:Connect(function() setFlySpeed(state.flySpeed - 10) end))
-table.insert(connections, moreBtn.MouseButton1Click:Connect(function() setFlySpeed(state.flySpeed + 10) end))
-table.insert(connections, speedBtn.MouseButton1Click:Connect(function()
-	presetIdx = (presetIdx % #SPEED_PRESETS) + 1
-	setFlySpeed(SPEED_PRESETS[presetIdx])
 end))
 
 table.insert(connections, resetBtn.MouseButton1Click:Connect(resetPapers))
@@ -1025,29 +894,12 @@ table.insert(connections, collectBtn.MouseButton1Click:Connect(function()
 	end
 end))
 
-table.insert(connections, hopOnceBtn.MouseButton1Click:Connect(function()
+table.insert(connections, hopBtn.MouseButton1Click:Connect(function()
 	if not (request and queue_on_teleport) then
-		state.autoText = "sem suporte"
+		state.hopText = "sem suporte"
 		return
 	end
-	task.spawn(function() hopToNewServer(false) end)
-end))
-
-table.insert(connections, autoHopBtn.MouseButton1Click:Connect(function()
-	if state.auto then
-		setAutoEnabled(false)
-		state.auto = false
-		state.autoText = "auto off"
-	else
-		if not (writefile and isfile and delfile and readfile and queue_on_teleport and request) then
-			state.autoText = "sem suporte"
-			return
-		end
-		setAutoEnabled(true)
-		state.auto = true
-		state.hopNow = true
-	end
-	showAutoButton()
+	task.spawn(hopToNewServer)
 end))
 
 -- ===== NOCLIP SEGURO =====
@@ -1207,47 +1059,6 @@ task.spawn(function()
 		local ok2, err2 = pcall(refresh)
 		if not ok2 then statusLabel.Text = "Erro: " .. tostring(err2) end
 		task.wait(0.25)
-	end
-end)
-
-task.spawn(function()
-	local startedAt = os.clock()
-	local found = false
-	local foundCount = 0
-	while gui and gui.Parent do
-		local count = readCodes().count
-		if found then
-			if count > foundCount then foundCount = count end
-			if count < foundCount then
-				found = false
-				foundCount = 0
-				startedAt = os.clock() - WAIT_SECONDS + 3
-			end
-		elseif count >= MIN_DIGITS then
-			found = true
-			foundCount = count
-		end
-
-		if not state.hopping then
-			if not state.auto then
-				state.autoText = "auto off"
-			elseif found then
-				state.autoText = "codigo ok"
-			else
-				local left = math.max(0, math.ceil(WAIT_SECONDS - (os.clock() - startedAt)))
-				state.autoText = "hop " .. left .. "s"
-			end
-		end
-
-		local timeUp = state.auto and not found and (os.clock() - startedAt > WAIT_SECONDS)
-		if state.auto and (state.hopNow or timeUp) and not state.hopping then
-			state.hopNow = false
-			found = false
-			foundCount = 0
-			hopToNewServer(true)
-			startedAt = os.clock() - WAIT_SECONDS + 3
-		end
-		task.wait(1)
 	end
 end)
 
